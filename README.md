@@ -114,6 +114,20 @@ Open **http://127.0.0.1:5000** in your browser. Click **Load Sample Notes** to t
 
 ---
 
+## ☁️ Deploy on Render
+
+This repository includes `render.yaml` and `Procfile` preconfigured for Render:
+
+1. In [Render](https://render.com/), click **New → Blueprint** (or **New → Web Service**) and connect `RajBG21/mimir`.
+2. Set the required secret environment variable **`GEMINI_API_KEY`** when prompted.
+3. Render builds with `pip install -r requirements.txt` and starts with:
+   ```bash
+   gunicorn "app:create_app()" --bind 0.0.0.0:$PORT --workers 1 --threads 4 --timeout 120
+   ```
+   *(Single worker with 4 threads avoids SQLite file-lock contention on local ChromaDB.)*
+
+---
+
 ## 🧪 Running Tests
 
 The test suite verifies chunking, multi-format ingestion, re-upload synchronization, hybrid RRF scoring, groundedness verification, multi-turn query rewriting, and quiz generation offline using an ephemeral ChromaDB instance and mocked Gemini client:
@@ -151,7 +165,9 @@ python -m pytest -v
 mimir/
 ├── app.py                  # Flask application factory & API endpoints
 ├── rag_engine.py           # Ingestion, chunking, Hybrid RRF, query rewriting, quiz & metrics
-├── requirements.txt        # Python dependencies
+├── requirements.txt        # Python dependencies (including Gunicorn)
+├── Procfile                # Production WSGI start command
+├── render.yaml             # Render Blueprint configuration
 ├── docs/
 │   └── mimir-logo.svg      # Custom Mimir vector banner
 ├── sample_docs/
