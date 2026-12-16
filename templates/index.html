@@ -1,0 +1,203 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Mimir — Grounded Knowledge &amp; Hybrid RAG</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}" />
+</head>
+<body>
+  <div class="layout">
+    <aside class="sidebar">
+      <div class="brand">
+        <div class="brand-mark" aria-hidden="true">
+          <svg viewBox="0 0 36 36" fill="none" xmlns="http://www.w3.org/2000/svg">
+            <circle cx="18" cy="18" r="15.5" stroke="currentColor" stroke-width="1.8" opacity="0.35"/>
+            <path d="M18 5.5L27.5 18L18 30.5L8.5 18L18 5.5Z" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/>
+            <circle cx="18" cy="18" r="4" fill="currentColor"/>
+            <path d="M18 5.5V14M18 22V30.5M8.5 18H14M22 18H27.5" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/>
+          </svg>
+        </div>
+        <div>
+          <h1>Mimir</h1>
+          <p>Well of Grounded Knowledge</p>
+        </div>
+      </div>
+
+      <section class="panel">
+        <div class="panel-head">
+          <h2>Ingest Documents</h2>
+          <span class="ext-hint">PDF · DOCX · TXT · MD</span>
+        </div>
+
+        <form id="upload-form" class="upload-form">
+          <label id="dropzone" class="dropzone" for="file-input" tabindex="0">
+            <input
+              id="file-input"
+              type="file"
+              accept=".pdf,.docx,.txt,.md"
+              multiple
+            />
+            <span class="dropzone-icon" aria-hidden="true">⇪</span>
+            <span class="dropzone-title">Drop files here or browse</span>
+            <span class="dropzone-sub">Multi-file upload · Max 25 MB</span>
+          </label>
+
+          <div id="selected-files" class="selected-files hidden"></div>
+
+          <button id="upload-btn" type="submit" class="btn btn-primary" disabled>
+            Index Selected Files
+          </button>
+        </form>
+
+        {% if sample_available %}
+        <button id="sample-btn" type="button" class="btn btn-secondary">
+          Load Sample Notes
+        </button>
+        {% endif %}
+
+        <div id="upload-status" class="status-msg" aria-live="polite"></div>
+      </section>
+
+      <section class="panel sources-panel">
+        <div class="sources-header">
+          <h2>Indexed Knowledge</h2>
+          <span id="total-chunks" class="badge">0 chunks</span>
+        </div>
+
+        <div class="controls-grid">
+          <div class="control-group">
+            <label class="filter-label" for="source-filter">Search Scope</label>
+            <select id="source-filter">
+              <option value="">All documents</option>
+            </select>
+          </div>
+          <div class="control-group">
+            <label class="filter-label" for="search-mode">Retrieval Mode</label>
+            <select id="search-mode">
+              <option value="hybrid" selected>Hybrid (Vector + BM25)</option>
+              <option value="vector">Vector Semantic Only</option>
+              <option value="bm25">BM25 Keyword Only</option>
+            </select>
+          </div>
+        </div>
+
+        <ul id="source-list" class="source-list"></ul>
+
+        <button id="clear-sources-btn" type="button" class="btn btn-ghost-danger hidden">
+          Clear All Documents
+        </button>
+      </section>
+    </aside>
+
+    <main class="chat-area">
+      <header class="chat-header">
+        <div class="header-copy">
+          <h2>Consult Mimir</h2>
+          <p class="subtitle">
+            Hybrid ChromaDB + BM25 retrieval · Multi-turn memory · Verified citations
+          </p>
+        </div>
+
+        <div class="header-actions">
+          <div class="mode-tabs" role="tablist" aria-label="Workspace mode">
+            <button
+              id="tab-chat-btn"
+              type="button"
+              role="tab"
+              aria-selected="true"
+              class="mode-tab active"
+            >
+              Ask Mimir
+            </button>
+            <button
+              id="tab-quiz-btn"
+              type="button"
+              role="tab"
+              aria-selected="false"
+              class="mode-tab"
+            >
+              Quiz Me
+            </button>
+          </div>
+          <button
+            id="clear-chat-btn"
+            type="button"
+            class="btn btn-icon-text"
+            title="Clear conversation history"
+          >
+            <span aria-hidden="true">↺</span> Clear Chat
+          </button>
+          <button
+            id="theme-toggle-btn"
+            type="button"
+            class="btn btn-icon"
+            aria-label="Toggle light and dark theme"
+            title="Toggle light/dark theme"
+          >
+            <span id="theme-icon" aria-hidden="true">☀</span>
+          </button>
+        </div>
+      </header>
+
+      <section id="chat-view" class="view-pane">
+        <div id="messages" class="messages"></div>
+
+        <form id="ask-form" class="ask-form">
+          <input
+            id="question-input"
+            type="text"
+            placeholder="Ask Mimir a question or follow up on earlier context..."
+            autocomplete="off"
+            required
+          />
+          <button id="ask-btn" type="submit" class="btn btn-primary">Ask Mimir</button>
+        </form>
+      </section>
+
+      <section id="quiz-view" class="view-pane hidden">
+        <div class="quiz-toolbar">
+          <div class="quiz-field">
+            <label class="filter-label" for="quiz-scope">Quiz Scope</label>
+            <select id="quiz-scope">
+              <option value="">All documents</option>
+            </select>
+          </div>
+          <div class="quiz-field">
+            <label class="filter-label" for="quiz-count">Questions</label>
+            <select id="quiz-count">
+              <option value="3">3 Questions</option>
+              <option value="5" selected>5 Questions</option>
+              <option value="8">8 Questions</option>
+            </select>
+          </div>
+          <div class="quiz-field">
+            <label class="filter-label" for="quiz-difficulty">Difficulty</label>
+            <select id="quiz-difficulty">
+              <option value="easy">Easy</option>
+              <option value="medium" selected>Medium</option>
+              <option value="hard">Hard</option>
+            </select>
+          </div>
+          <button id="generate-quiz-btn" type="button" class="btn btn-primary quiz-start-btn">
+            Generate Quiz
+          </button>
+        </div>
+
+        <div id="quiz-stage" class="quiz-stage">
+          <div class="quiz-empty">
+            <h3>Test Your Understanding</h3>
+            <p>
+              Choose a document scope, question count, and difficulty above, then click
+              <strong>Generate Quiz</strong>. Every question, option, and explanation is grounded
+              in your indexed files with source citations.
+            </p>
+          </div>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <script src="{{ url_for('static', filename='app.js') }}"></script>
+</body>
+</html>
