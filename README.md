@@ -122,7 +122,7 @@ This repository includes `render.yaml` and `Procfile` preconfigured for Render:
 2. Set the required secret environment variable **`GEMINI_API_KEY`** when prompted.
 3. Render builds with `pip install -r requirements.txt` and starts with:
    ```bash
-   gunicorn "app:create_app()" --bind 0.0.0.0:$PORT --workers 1 --threads 4 --timeout 120
+   gunicorn "app:create_app()" --bind 0.0.0.0:$PORT --workers 1 --threads 4 --timeout 120 --access-logfile - --error-logfile -
    ```
    *(Single worker with 4 threads avoids SQLite file-lock contention on local ChromaDB.)*
 

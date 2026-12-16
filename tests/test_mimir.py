@@ -231,3 +231,16 @@ def test_quiz_generation_and_api():
     assert q["correct_index"] == 1
     assert q["citation"] == "records.txt, Section 1"
     assert "1MS21CS042" in q["excerpt"]
+
+
+def test_lazy_health_without_api_key(monkeypatch):
+    monkeypatch.delenv("GEMINI_API_KEY", raising=False)
+    flask_app = app_module.create_app()
+    client = flask_app.test_client()
+
+    res_head = client.head("/")
+    assert res_head.status_code == 200
+
+    res_health = client.get("/api/health")
+    assert res_health.status_code == 200
+    assert res_health.get_json()["status"] == "ok"

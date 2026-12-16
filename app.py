@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 import tempfile
+import threading
 import time
 from typing import Any
 
@@ -25,8 +26,20 @@ def create_app(ai_client: Any = None, collection: Any = None) -> Flask:
     app = Flask(__name__)
     app.config["MAX_CONTENT_LENGTH"] = 25 * 1024 * 1024  # 25 MB max upload size
 
-    if ai_client is None or collection is None:
-        ai_client, collection = rag_engine.get_clients()
+    state: dict[str, Any] = {
+        "ai_client": ai_client,
+        "collection": collection,
+    }
+    init_lock = threading.Lock()
+
+    def _ensure_clients() -> tuple[Any, Any]:
+        if state["ai_client"] is None or state["collection"] is None:
+            with init_lock:
+                if state["ai_client"] is None or state["collection"] is None:
+                    client, col = rag_engine.get_clients()
+                    state["ai_client"] = client
+                    state["collection"] = col
+        return state["ai_client"], state["collection"]
 
     @app.get("/")
     def index():
@@ -37,26 +50,26 @@ def create_app(ai_client: Any = None, collection: Any = None) -> Flask:
 
     @app.get("/api/health")
     def health():
-        """Return lightweight health and index statistics."""
-        sources = rag_engine.list_sources(collection)
+        """Return fast health response for Render port/health probes."""
+        col = state["collection"]
         return jsonify(
             {
                 "status": "ok",
                 "app": "Mimir",
-                "documents": len(sources),
-                "total_chunks": collection.count(),
-                "chroma_dir": rag_engine.CHROMA_DIR,
+                "initialized": col is not None,
+                "total_chunks": col.count() if col is not None else 0,
             }
         )
 
     @app.get("/api/sources")
     def get_sources():
         """Return all indexed documents and their chunk counts from ChromaDB."""
-        sources = rag_engine.list_sources(collection)
+        _, col = _ensure_clients()
+        sources = rag_engine.list_sources(col)
         return jsonify(
             {
                 "sources": sources,
-                "total_chunks": collection.count(),
+                "total_chunks": col.count(),
                 "supported_extensions": sorted(rag_engine.SUPPORTED_EXTENSIONS),
             }
         )
@@ -64,6 +77,7 @@ def create_app(ai_client: Any = None, collection: Any = None) -> Flask:
     @app.post("/api/upload")
     def upload_documents():
         """Accept single or multiple (.pdf, .docx, .txt, .md) files and index them."""
+        client, col = _ensure_clients()
         uploaded_files = request.files.getlist("files") or request.files.getlist("file")
         uploaded_files = [f for f in uploaded_files if f and f.filename]
 
@@ -92,7 +106,7 @@ def create_app(ai_client: Any = None, collection: Any = None) -> Flask:
                 uploaded.save(tmp_path)
 
                 stats = rag_engine.ingest_document(
-                    ai_client, collection, tmp_path, source_name=filename
+                    client, col, tmp_path, source_name=filename
                 )
                 indexed.append(stats)
             except ValueError as exc:
@@ -121,7 +135,7 @@ def create_app(ai_client: Any = None, collection: Any = None) -> Flask:
         payload: dict[str, Any] = {
             "indexed": indexed,
             "failed": failed,
-            "total_chunks": collection.count(),
+            "total_chunks": col.count(),
         }
         if len(indexed) == 1:
             payload.update(indexed[0])
@@ -132,9 +146,10 @@ def create_app(ai_client: Any = None, collection: Any = None) -> Flask:
         """Index the bundled sample_notes.pdf for quick evaluation."""
         if not os.path.exists(SAMPLE_PDF_PATH):
             return jsonify({"error": "Sample notes PDF not found."}), 404
+        client, col = _ensure_clients()
         try:
             stats = rag_engine.ingest_document(
-                ai_client, collection, SAMPLE_PDF_PATH, source_name="sample_notes.pdf"
+                client, col, SAMPLE_PDF_PATH, source_name="sample_notes.pdf"
             )
             return jsonify(stats), 201
         except errors.APIError as exc:
@@ -143,13 +158,15 @@ def create_app(ai_client: Any = None, collection: Any = None) -> Flask:
     @app.delete("/api/sources/<path:source_name>")
     def remove_source(source_name: str):
         """Delete all indexed chunks for the specified document."""
-        rag_engine.delete_source(collection, source_name)
-        return jsonify({"deleted": source_name, "total_chunks": collection.count()})
+        _, col = _ensure_clients()
+        rag_engine.delete_source(col, source_name)
+        return jsonify({"deleted": source_name, "total_chunks": col.count()})
 
     @app.delete("/api/sources")
     def clear_sources():
         """Clear all indexed documents from ChromaDB."""
-        deleted_count = rag_engine.clear_all_sources(collection)
+        _, col = _ensure_clients()
+        deleted_count = rag_engine.clear_all_sources(col)
         return jsonify({"cleared_chunks": deleted_count, "total_chunks": 0})
 
     @app.post("/api/ask")
@@ -172,7 +189,8 @@ def create_app(ai_client: Any = None, collection: Any = None) -> Flask:
         if not question:
             return jsonify({"error": "Please enter a question."}), 400
 
-        if collection.count() == 0:
+        client, col = _ensure_clients()
+        if col.count() == 0:
             return jsonify(
                 {
                     "answer": (
@@ -207,11 +225,11 @@ def create_app(ai_client: Any = None, collection: Any = None) -> Flask:
 
         try:
             search_query, was_rewritten, rewrite_ms = rag_engine.rewrite_query_with_history(
-                ai_client, question, history
+                client, question, history
             )
             matches, retrieval_telemetry = rag_engine.retrieve_chunks(
-                ai_client,
-                collection,
+                client,
+                col,
                 search_query,
                 source_filter=source_filter,
                 top_k=top_k,
@@ -246,7 +264,7 @@ def create_app(ai_client: Any = None, collection: Any = None) -> Flask:
                 )
 
             answer, model_used, generation_ms = rag_engine.generate_answer(
-                ai_client, question, matches, history=history
+                client, question, matches, history=history
             )
             grounding = rag_engine.compute_groundedness_metrics(answer, matches)
             total_ms = round((time.perf_counter() - t_start) * 1000, 1)
@@ -283,7 +301,8 @@ def create_app(ai_client: Any = None, collection: Any = None) -> Flask:
         except (TypeError, ValueError):
             num_questions = 5
 
-        if collection.count() == 0:
+        client, col = _ensure_clients()
+        if col.count() == 0:
             return (
                 jsonify(
                     {
@@ -295,8 +314,8 @@ def create_app(ai_client: Any = None, collection: Any = None) -> Flask:
 
         try:
             quiz = rag_engine.generate_quiz(
-                ai_client,
-                collection,
+                client,
+                col,
                 source_filter=source_filter,
                 num_questions=num_questions,
                 difficulty=difficulty,
